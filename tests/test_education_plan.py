@@ -15,6 +15,7 @@ from app.models import (
     AttendanceRecord,
     Branch,
     Institute,
+    InstituteCalendarEvent,
     InstituteInvitation,
     InstituteMember,
     Section,
@@ -400,6 +401,72 @@ def test_student_attendance_history_self_teacher_and_draft(db: Session, client: 
     )
     assert teacher_view.status_code == 200
     assert teacher_view.json()["summary"]["absent"] == 1
+
+
+def test_student_attendance_skips_institute_holidays(db: Session, client: TestClient):
+    institute = add_institute(db)
+    section = Section(id="section-1", institute_id=institute.id, name="A", class_name="7")
+    db.add_all(
+        [
+            section,
+            InstituteMember(institute_id=institute.id, user_id="student-1", role="student"),
+            SectionMember(section_id=section.id, user_id="student-1", member_type="student"),
+            InstituteCalendarEvent(
+                institute_id=institute.id,
+                title="Gandhi Jayanti holiday",
+                event_date=date(2026, 10, 2),
+                created_by="owner",
+            ),
+            InstituteCalendarEvent(
+                institute_id=institute.id,
+                title="Science quiz",
+                event_date=date(2026, 10, 13),
+                created_by="owner",
+            ),
+            SectionAttendanceDay(
+                section_id=section.id,
+                attendance_date=date(2026, 10, 2),
+                publish_state="submitted",
+                marked_by="teacher-1",
+            ),
+            SectionAttendanceDay(
+                section_id=section.id,
+                attendance_date=date(2026, 10, 13),
+                publish_state="submitted",
+                marked_by="teacher-1",
+            ),
+            AttendanceRecord(
+                section_id=section.id,
+                student_id="student-1",
+                attendance_date=date(2026, 10, 2),
+                status="absent",
+                marked_by="teacher-1",
+            ),
+            AttendanceRecord(
+                section_id=section.id,
+                student_id="student-1",
+                attendance_date=date(2026, 10, 13),
+                status="present",
+                marked_by="teacher-1",
+            ),
+        ]
+    )
+    db.commit()
+    main.app.dependency_overrides[main.require_education_subscription] = (
+        lambda: {"id": "student-1", "email": "s1@example.com", "token": "test"}
+    )
+
+    response = client.get(
+        f"/v1/sections/{section.id}/students/student-1/attendance"
+        "?start_date=2026-10-01&end_date=2026-10-31"
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["summary"]["present"] == 1
+    assert body["summary"]["absent"] == 0
+    assert body["summary"]["workingDays"] == 1
+    assert [row["date"] for row in body["records"]] == ["2026-10-13"]
 
 
 def test_section_overview_lists_roster_for_enrolled_student(db: Session):

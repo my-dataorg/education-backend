@@ -981,18 +981,49 @@ class NavFeatureRoleRule(BaseModel):
 
 
 class NavAccessOverridesUpdate(BaseModel):
+    model_config = {"populate_by_name": True}
+
     overrides: dict[str, dict[str, NavFeatureRoleRule]] = Field(default_factory=dict)
+    display_labels: dict[str, str] | None = Field(default=None, alias="displayLabels")
+    editor_roles: list[str] | None = Field(default=None, alias="editorRoles")
+
+
+class InstituteRoleItem(BaseModel):
+    id: str
+    name: str
+
+
+class InstituteRoleListOut(BaseModel):
+    roles: list[InstituteRoleItem] = Field(default_factory=list)
+
+
+class InstituteRoleCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
 
 
 class NavAccessMatrixOut(BaseModel):
     featureIds: list[str]
     roles: list[str]
+    customRoleIds: list[str] = Field(default_factory=list)
     overrides: dict[str, dict[str, NavFeatureRoleRule]]
+    displayLabels: dict[str, str] = Field(default_factory=dict)
+    editorRoles: list[str] = Field(default_factory=lambda: ["owner"])
+    canEditEditorRoles: bool = False
 
 
 class NavAccessEffectiveOut(BaseModel):
     role: str
     overrides: dict[str, dict[str, NavFeatureRoleRule]]
+    displayLabels: dict[str, str] = Field(default_factory=dict)
+    canEditNavAccess: bool = False
+
+
+class OverviewWidgetsUpdate(BaseModel):
+    widgets: dict[str, list[str]] = Field(default_factory=dict)
+
+
+class OverviewWidgetsOut(BaseModel):
+    widgets: dict[str, list[str]] | None = None
 
 
 class SpecialDayActivityIn(BaseModel):

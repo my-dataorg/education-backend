@@ -8,6 +8,7 @@ from app.models import (
     AttendanceRecord,
     Branch,
     DailyNote,
+    InstituteMember,
     Section,
     SectionMember,
     SectionSubject,
@@ -630,9 +631,83 @@ def get_section_overview(db: Session, section_id: str, user_id: str) -> dict:
         "averageCompletionPercent": avg_completion,
         "assignments": assignment_rows,
     }
-    overview["students"] = enrich_rows([{"userId": s.user_id} for s in students])
-    overview["teachers"] = enrich_rows([{"userId": tid} for tid in teacher_ids])
+    people_ids = [s.user_id for s in students] + teacher_ids
+    labels = _class_labels_for_users(db, section.institute_id, people_ids)
+    roles = {
+        user_id: role
+        for user_id, role in db.execute(
+            select(InstituteMember.user_id, InstituteMember.role).where(
+                InstituteMember.institute_id == section.institute_id,
+                InstituteMember.user_id.in_(people_ids),
+            )
+        ).all()
+    } if people_ids else {}
+    overview["students"] = enrich_rows(
+        [
+            {
+                "userId": s.user_id,
+                "role": roles.get(s.user_id, "student"),
+                "classLabels": labels.get(s.user_id, []),
+            }
+            for s in students
+        ]
+    )
+    overview["teachers"] = enrich_rows(
+        [
+            {
+                "userId": tid,
+                "role": roles.get(tid, "teacher"),
+                "classLabels": labels.get(tid, []),
+            }
+            for tid in teacher_ids
+        ]
+    )
     return overview
+
+
+def _class_label(class_name: str, section_name: str) -> str:
+    klass = class_name.strip()
+    section = section_name.strip()
+    if not klass:
+        return section
+    if not section or klass.endswith(f"-{section}"):
+        return klass
+    return f"{klass}-{section}"
+
+
+def _remember_label(labels: dict[str, list[str]], user_id: str | None, class_name: str, section_name: str) -> None:
+    if not user_id:
+        return
+    label = _class_label(class_name or "", section_name or "")
+    if not label:
+        return
+    bucket = labels.setdefault(user_id, [])
+    if label not in bucket:
+        bucket.append(label)
+
+
+def _class_labels_for_users(db: Session, institute_id: str, user_ids: list[str]) -> dict[str, list[str]]:
+    if not user_ids:
+        return {}
+    labels: dict[str, list[str]] = {}
+    member_rows = db.execute(
+        select(SectionMember.user_id, Section.class_name, Section.name)
+        .join(Section, Section.id == SectionMember.section_id)
+        .where(Section.institute_id == institute_id, SectionMember.user_id.in_(user_ids))
+    ).all()
+    subject_rows = db.execute(
+        select(TeacherSubjectAssignment.teacher_id, Section.class_name, Section.name)
+        .join(Section, Section.id == TeacherSubjectAssignment.section_id)
+        .where(
+            Section.institute_id == institute_id,
+            TeacherSubjectAssignment.teacher_id.in_(user_ids),
+        )
+    ).all()
+    for user_id, class_name, section_name in member_rows:
+        _remember_label(labels, user_id, class_name, section_name)
+    for user_id, class_name, section_name in subject_rows:
+        _remember_label(labels, user_id, class_name, section_name)
+    return labels
 
 
 def get_student_insights(db: Session, section_id: str, user_id: str) -> list[dict]:
@@ -648,6 +723,10 @@ def get_student_insights(db: Session, section_id: str, user_id: str) -> list[dic
     assignments = list(
         db.scalars(select(Assignment).where(Assignment.section_id == section_id))
     )
+    from app.services.institute_holidays import holiday_dates  # noqa: PLC0415
+
+    section = db.get(Section, section_id)
+    closed = holiday_dates(db, section.institute_id) if section else set()
     rows = []
     for student in students:
         completed = sum(
@@ -670,6 +749,8 @@ def get_student_insights(db: Session, section_id: str, user_id: str) -> list[dic
         )
         counts = {status: 0 for status in ("present", "absent", "late", "excused")}
         for record in attendance:
+            if record.attendance_date in closed:
+                continue
             counts[record.status] = counts.get(record.status, 0) + 1
         marked = sum(counts.values())
         rows.append(
@@ -777,15 +858,23 @@ def get_student_attendance(
             .order_by(AttendanceRecord.attendance_date)
         )
     )
+    from app.services.institute_holidays import holiday_dates  # noqa: PLC0415
+
+    closed = holiday_dates(db, section.institute_id, start_date, end_date)
     counts = {status: 0 for status in ("present", "absent", "late", "excused")}
     output = []
     for record in records:
+        if record.attendance_date in closed:
+            continue
         if self_view:
             day_row = day_states.get(record.attendance_date)
             if not can_view_attendance_for_date(db, section, day_row, user_id):
                 continue
         counts[record.status] = counts.get(record.status, 0) + 1
         output.append({"date": record.attendance_date.isoformat(), "status": record.status})
+    counts["workingDays"] = (
+        counts["present"] + counts["late"] + counts["absent"] + counts["excused"]
+    )
     from app.services.student_leave import list_student_leave_in_range  # noqa: PLC0415
 
     leave_requests = list_student_leave_in_range(

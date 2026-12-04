@@ -73,6 +73,8 @@ def test_nav_access_classes_tab_keys(db: Session, client: TestClient):
     r = client.get("/v1/institutes/inst-1/nav-access/matrix")
     assert r.status_code == 200
     assert "classes.timetable" in r.json()["featureIds"]
+    assert "classes.attendance.take" in r.json()["featureIds"]
+    assert "classes.attendance.mine" in r.json()["featureIds"]
 
 
 def test_nav_access_save_and_read(db: Session, client: TestClient):
@@ -94,3 +96,45 @@ def test_nav_access_save_and_read(db: Session, client: TestClient):
     assert r.status_code == 200
     assert r.json()["role"] == "teacher"
     assert r.json()["overrides"]["exams"]["teacher"]["visible"] is False
+    assert r.json()["displayLabels"] == {}
+
+
+def test_nav_display_label_saved_for_members(db: Session, client: TestClient):
+    seed(db)
+    main.app.dependency_overrides[main.require_education_subscription] = (
+        lambda: {"id": "owner", "email": "o@example.com", "token": "test"}
+    )
+    put = client.put(
+        "/v1/institutes/inst-1/nav-access/matrix",
+        json={"overrides": {}, "displayLabels": {"classes.attendance.take": "Roll call"}},
+    )
+    assert put.status_code == 200
+    assert put.json()["displayLabels"]["classes.attendance.take"] == "Roll call"
+
+    main.app.dependency_overrides[main.require_education_subscription] = (
+        lambda: {"id": "teacher", "email": "t@example.com", "token": "test"}
+    )
+    r = client.get("/v1/institutes/inst-1/nav-access")
+    assert r.status_code == 200
+    assert r.json()["displayLabels"]["classes.attendance.take"] == "Roll call"
+
+
+def test_added_role_appears_on_permission_matrix(db: Session, client: TestClient):
+    seed(db)
+    main.app.dependency_overrides[main.require_education_subscription] = (
+        lambda: {"id": "owner", "email": "o@example.com", "token": "test"}
+    )
+    created = client.post("/v1/institutes/inst-1/roles", json={"name": "Accountant"})
+    assert created.status_code == 200
+    assert any(role["id"] == "accountant" for role in created.json()["roles"])
+
+    removed = client.delete("/v1/institutes/inst-1/roles/teacher")
+    assert removed.status_code == 200
+    assert all(role["id"] != "teacher" for role in removed.json()["roles"])
+
+    matrix = client.get("/v1/institutes/inst-1/nav-access/matrix")
+    assert matrix.status_code == 200
+    assert "accountant" in matrix.json()["roles"]
+    assert "teacher" not in matrix.json()["roles"]
+    assert "overview" in matrix.json()["featureIds"]
+    assert "configure.role-catalog" in matrix.json()["featureIds"]

@@ -142,6 +142,8 @@ from app.schemas import (
     AcademicYearOut,
     AcademicYearUpdate,
     OwnerOverviewOut,
+    OverviewWidgetsOut,
+    OverviewWidgetsUpdate,
     InvitationCreate,
     InvitationOut,
     InvitationRespondOut,
@@ -179,6 +181,8 @@ from app.schemas import (
     SyllabusNodePatch,
     SyllabusSubjectSummaryOut,
     SyllabusTreeOut,
+    InstituteRoleCreate,
+    InstituteRoleListOut,
     NavAccessEffectiveOut,
     NavAccessMatrixOut,
     NavAccessOverridesUpdate,
@@ -279,12 +283,13 @@ from app.services.subject_teachers import (
     list_subject_teacher_panel,
 )
 from app.services.campus_scope import get_campus_scope
-from app.services.overview import get_owner_overview
+from app.services.overview import get_overview_widgets, get_owner_overview, save_overview_widgets
 from app.services.attendance_sheet import get_section_attendance_sheet, save_present_only_attendance
 from app.services.student_leave import list_section_leave_requests
 from app.services.leave_requests import (
     create_leave_request,
     decide_approval_line,
+    decide_section_leave,
     list_inbox,
     list_institute_leave_requests,
     list_my_leave_requests,
@@ -348,8 +353,11 @@ from app.services.special_days import (
     list_special_days,
 )
 from app.services.nav_access import (
+    add_institute_role,
+    delete_institute_role,
     get_nav_access_effective,
     get_nav_access_matrix,
+    list_institute_roles,
     update_nav_access_matrix,
 )
 from app.services.teacher_coverage import (
@@ -711,6 +719,31 @@ def owner_overview(
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e)) from e
     return OwnerOverviewOut(**data)
+
+
+@app.get("/v1/institutes/{institute_id}/overview-widgets", response_model=OverviewWidgetsOut)
+def read_overview_widgets(
+    institute_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_education_subscription),
+):
+    try:
+        return get_overview_widgets(db, institute_id, user["id"])
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e)) from e
+
+
+@app.put("/v1/institutes/{institute_id}/overview-widgets", response_model=OverviewWidgetsOut)
+def write_overview_widgets(
+    institute_id: str,
+    body: OverviewWidgetsUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_education_subscription),
+):
+    try:
+        return save_overview_widgets(db, institute_id, user["id"], body.widgets)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e)) from e
 
 
 @app.get("/v1/institutes/{institute_id}/members", response_model=list[MemberOut])
@@ -1882,6 +1915,57 @@ def read_nav_access_matrix(
         return get_nav_access_matrix(db, institute_id, user["id"])
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e)) from e
+
+
+@app.get(
+    "/v1/institutes/{institute_id}/roles",
+    response_model=InstituteRoleListOut,
+)
+def read_institute_roles(
+    institute_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_education_subscription),
+):
+    try:
+        return list_institute_roles(db, institute_id, user["id"])
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e)) from e
+
+
+@app.post(
+    "/v1/institutes/{institute_id}/roles",
+    response_model=InstituteRoleListOut,
+)
+def create_institute_role(
+    institute_id: str,
+    body: InstituteRoleCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_education_subscription),
+):
+    try:
+        return add_institute_role(db, institute_id, user["id"], body.name)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@app.delete(
+    "/v1/institutes/{institute_id}/roles/{role_id}",
+    response_model=InstituteRoleListOut,
+)
+def remove_institute_role(
+    institute_id: str,
+    role_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_education_subscription),
+):
+    try:
+        return delete_institute_role(db, institute_id, user["id"], role_id)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
 
 @app.put(
@@ -3060,6 +3144,32 @@ def my_staff_attendance_summary(
         return staff_attendance_summary(db, institute_id, user["id"], year, month)
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e)) from e
+
+
+@app.post(
+    "/v1/sections/{section_id}/leave-requests/{request_id}/decide",
+    response_model=StudentLeaveRequestOut,
+)
+def decide_section_leave_request(
+    section_id: str,
+    request_id: str,
+    body: LeaveApprovalDecide,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_education_subscription),
+):
+    try:
+        return decide_section_leave(
+            db,
+            section_id,
+            request_id,
+            user["id"],
+            approve=body.approve,
+            note=body.note,
+        )
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
 
 @app.get(

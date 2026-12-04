@@ -6,15 +6,18 @@ from sqlalchemy.orm import Session
 from app.models import (
     Assignment,
     AttendanceRecord,
+    Exam,
     InstituteJoinRequest,
     InstituteMember,
     InstitutePost,
+    MarkEntry,
     Section,
     SectionMember,
     Submission,
 )
 from app.roles import STAFF_ROLES
-from app.services.institutes import require_membership
+from app.services.academic_years import get_active_academic_year_bounds
+from app.services.institutes import _role_settings, require_membership
 from app.services.members_roster import _counts
 
 
@@ -26,8 +29,8 @@ def get_owner_overview(
     day: date,
 ) -> dict:
     member = require_membership(db, institute_id, user_id)
-    if member.role not in {"owner", "principal"}:
-        raise PermissionError("Owner or principal role required")
+    if member.role not in {"owner", "principal", "admin"}:
+        raise PermissionError("Owner, principal, or admin role required")
 
     sections_query = select(Section).where(Section.institute_id == institute_id)
     if campus_id:
@@ -88,6 +91,34 @@ def get_owner_overview(
             }
         )
 
+    year_start, year_end, _year_label = get_active_academic_year_bounds(db, institute_id)
+    year_end = min(year_end, day)
+    year_counts = dict(
+        db.execute(
+            select(AttendanceRecord.status, func.count())
+            .where(
+                AttendanceRecord.section_id.in_(section_ids),
+                AttendanceRecord.attendance_date >= year_start,
+                AttendanceRecord.attendance_date <= year_end,
+            )
+            .group_by(AttendanceRecord.status)
+        ).all()
+    ) if section_ids else {}
+    year_present = year_counts.get("present", 0) + year_counts.get("late", 0)
+    year_marked = year_present + year_counts.get("absent", 0) + year_counts.get("excused", 0)
+    mark_totals = db.execute(
+        select(
+            func.coalesce(func.sum(MarkEntry.marks_obtained), 0),
+            func.coalesce(func.sum(Exam.max_marks), 0),
+        )
+        .join(Exam, Exam.id == MarkEntry.exam_id)
+        .where(
+            Exam.institute_id == institute_id,
+            Exam.status == "published",
+            MarkEntry.marks_obtained.is_not(None),
+        )
+    ).one()
+    marks_got, marks_max = int(mark_totals[0] or 0), int(mark_totals[1] or 0)
     join_requests = db.scalar(
         select(func.count()).select_from(InstituteJoinRequest).where(
             InstituteJoinRequest.institute_id == institute_id,
@@ -149,6 +180,8 @@ def get_owner_overview(
                 if attendance and sum(item["total"] for item in attendance_by_section)
                 else None
             ),
+            "academicAttendancePercent": round(year_present / year_marked * 100) if year_marked else None,
+            "marksPercent": round(marks_got / marks_max * 100) if marks_max else None,
             "unmarkedClasses": pending_sections,
             "assignmentCompletionPercent": round(submissions / expected * 100) if expected else None,
             "pendingApprovals": join_requests,
@@ -161,3 +194,37 @@ def get_owner_overview(
             for post in posts
         ],
     }
+
+
+def get_overview_widgets(db: Session, institute_id: str, user_id: str) -> dict:
+    require_membership(db, institute_id, user_id)
+    settings = _role_settings(db, institute_id)
+    raw = settings.overview_widgets
+    return {"widgets": raw if isinstance(raw, dict) else None}
+
+
+def save_overview_widgets(db: Session, institute_id: str, user_id: str, widgets: dict) -> dict:
+    from app.services.nav_access import require_nav_access_editor
+
+    require_nav_access_editor(db, institute_id, user_id)
+    settings = _role_settings(db, institute_id)
+    settings.overview_widgets = _clean_widgets(widgets)
+    db.commit()
+    return {"widgets": settings.overview_widgets}
+
+
+def _clean_widgets(raw: dict) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    if not isinstance(raw, dict):
+        return out
+    for widget_id, roles in raw.items():
+        if not isinstance(widget_id, str) or not isinstance(roles, list):
+            continue
+        if len(widget_id) > 64 or not widget_id.replace(".", "").replace("-", "").isalnum():
+            continue
+        cleaned = []
+        for role in roles:
+            if isinstance(role, str) and role.replace("-", "").isalnum() and len(role) <= 32 and role not in cleaned:
+                cleaned.append(role)
+        out[widget_id] = cleaned
+    return out

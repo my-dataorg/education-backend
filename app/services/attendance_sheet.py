@@ -25,20 +25,29 @@ MAX_SHEET_DAYS = 366
 SUMMARY_PERIODS = frozenset({"week", "month", "year", "academic_year"})
 
 
-def _count_range(status_map: dict[str, str], start: date, end: date) -> dict[str, int]:
+def _count_range(
+    status_map: dict[str, str],
+    start: date,
+    end: date,
+    closed: set[str] | None = None,
+) -> dict[str, int]:
     counts = {k: 0 for k in ("present", "absent", "late", "excused", "unmarked")}
     today = date.today()
     end_eff = min(end, today)
     if start > end_eff:
         return counts
+    skip = closed or set()
     cur = start
     while cur <= end_eff:
-        status = status_map.get(cur.isoformat())
+        iso = cur.isoformat()
+        cur += timedelta(days=1)
+        if iso in skip:
+            continue
+        status = status_map.get(iso)
         if not status or status == "absent":
             counts["absent"] += 1
         elif status in counts:
             counts[status] += 1
-        cur += timedelta(days=1)
     return counts
 
 
@@ -127,9 +136,15 @@ def get_section_attendance_sheet(
         if dr and can_view_attendance_for_date(db, section, dr, user_id):
             publish_state_by_date[d.isoformat()] = dr.publish_state
 
+    from app.services.institute_holidays import holiday_dates  # noqa: PLC0415
+
+    closed = {
+        day.isoformat()
+        for day in holiday_dates(db, section.institute_id, summary_start, summary_end)
+    }
     totals_by_student = {
         s.user_id: _count_range(
-            status_by_student.get(s.user_id, {}), summary_start, summary_end
+            status_by_student.get(s.user_id, {}), summary_start, summary_end, closed
         )
         for s in students
     }

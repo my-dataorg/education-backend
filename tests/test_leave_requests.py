@@ -162,6 +162,40 @@ def test_substitute_is_assignee_when_teacher_absent(db: Session):
         main.app.dependency_overrides.clear()
 
 
+def test_class_teacher_decides_leave_from_section(db: Session):
+    institute_id, section_id = seed_published_section(db)
+    section = db.get(Section, section_id)
+    assert section
+    section.class_teacher_user_id = "teacher-1"
+    db.commit()
+    monday = date(2026, 10, 26)
+    while monday.isoweekday() != 1:
+        monday += timedelta(days=1)
+    student = client_for(db, "student-1")
+    try:
+        created = student.post(
+            f"/v1/institutes/{institute_id}/leave-requests",
+            json={
+                "sectionId": section_id,
+                "startDate": monday.isoformat(),
+                "endDate": monday.isoformat(),
+                "purpose": "Family",
+                "body": "",
+                "attachments": [],
+            },
+        )
+        assert created.status_code == 200, created.text
+        teacher = client_for(db, "teacher-1")
+        decided = teacher.post(
+            f"/v1/sections/{section_id}/leave-requests/{created.json()['id']}/decide",
+            json={"approve": False, "note": "Not now"},
+        )
+        assert decided.status_code == 200, decided.text
+        assert decided.json()["status"] == "rejected"
+    finally:
+        main.app.dependency_overrides.clear()
+
+
 def test_staff_leave_manager_approval(db: Session):
     institute_id, _ = seed_published_section(db, teacher_id="teacher-1")
     client = client_for(db, "teacher-1")

@@ -107,17 +107,15 @@ def markable_registers(db: Session, section: Section, user_id: str) -> list[dict
 
 
 def student_view_registers(db: Session, section_id: str) -> list[dict]:
-    """Homeroom plus class subjects and activities (not lunch or break)."""
+    """Subjects taught in this class. The daily roll is not a separate register."""
     out: list[dict] = []
     seen: set[str] = set()
 
     def add(subject_id: str, label: str) -> None:
-        if subject_id in seen:
+        if not subject_id or subject_id in seen:
             return
         seen.add(subject_id)
         out.append({"subjectId": subject_id, "label": label})
-
-    add(CLASS_ATTENDANCE_SUBJECT, CLASS_REGISTER_LABEL)
 
     for subject_id in db.scalars(
         select(SectionSubject.subject_id).where(SectionSubject.section_id == section_id)

@@ -619,6 +619,10 @@ class InstituteRoleSettings(Base):
     principal_can_edit_timetable: Mapped[bool] = mapped_column(Boolean, default=True)
     absence_alert_days: Mapped[int] = mapped_column(Integer, default=3)
     nav_access_overrides: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    nav_access_editor_roles: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    nav_display_labels: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    custom_roles: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    overview_widgets: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class TimetableSubstitution(Base):

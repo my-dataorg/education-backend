@@ -22,6 +22,10 @@ def _item_to_brief(item: dict) -> dict:
         "username": (item.get("username") or "").strip(),
         "dateOfBirth": item.get("dateOfBirth"),
         "gender": (item.get("gender") or "").strip().lower(),
+        "contactNumber": (item.get("contactNumber") or "").strip(),
+        "addressLine1": (item.get("addressLine1") or "").strip(),
+        "city": (item.get("city") or "").strip(),
+        "state": (item.get("state") or "").strip(),
     }
 
 

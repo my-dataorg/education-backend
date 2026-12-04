@@ -401,6 +401,38 @@ def migrate_institute_role_settings(engine: Engine) -> None:
                 """
             )
         )
+        conn.execute(
+            text(
+                """
+                ALTER TABLE institute_role_settings
+                ADD COLUMN IF NOT EXISTS nav_access_editor_roles JSONB
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                ALTER TABLE institute_role_settings
+                ADD COLUMN IF NOT EXISTS nav_display_labels JSONB
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                ALTER TABLE institute_role_settings
+                ADD COLUMN IF NOT EXISTS custom_roles JSONB
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                ALTER TABLE institute_role_settings
+                ADD COLUMN IF NOT EXISTS overview_widgets JSONB
+                """
+            )
+        )
 
 
 def migrate_timetable_substitutions(engine: Engine) -> None:

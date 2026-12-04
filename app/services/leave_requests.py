@@ -22,7 +22,7 @@ from app.roles import MANAGE_ROLES, TEACHING_STAFF_ROLES
 from app.schemas import LeaveRequestCreate, TeacherAbsenceCreate
 from app.services.attendance_registers import subject_eligible_for_attendance
 from app.services.institutes import get_membership
-from app.services.sections import require_section_student
+from app.services.sections import require_section_student, require_section_teacher
 from app.services.teacher_coverage import save_absence
 from app.services.user_identity import identity_for_user
 
@@ -479,6 +479,46 @@ def leave_rows_for_student_in_range(
     for row in out:
         row["studentName"] = _display_name(row["studentId"])
     return out
+
+
+def decide_section_leave(
+    db: Session,
+    section_id: str,
+    request_id: str,
+    user_id: str,
+    *,
+    approve: bool,
+    note: str = "",
+) -> dict:
+    section = require_section_teacher(db, section_id, user_id)
+    req = db.get(LeaveRequest, request_id)
+    if not req or req.section_id != section_id:
+        raise ValueError("Leave request not found")
+    member = get_membership(db, section.institute_id, user_id)
+    class_teacher = section.class_teacher_user_id
+    if class_teacher and user_id != class_teacher and (not member or member.role not in MANAGER_ROLES):
+        raise PermissionError("Only the class teacher can decide this leave")
+    lines = list(
+        db.scalars(
+            select(LeaveRequestApproval).where(LeaveRequestApproval.leave_request_id == req.id)
+        )
+    )
+    pending = [line for line in lines if line.status == "pending"]
+    if not pending:
+        raise ValueError("This leave is already decided")
+    now = datetime.now(timezone.utc)
+    decision = "approved" if approve else "rejected"
+    for line in pending:
+        line.status = decision
+        line.decided_by_user_id = user_id
+        line.decided_at = now
+        line.decision_note = (note or "").strip()
+    _recompute_request_status(db, req)
+    db.commit()
+    db.refresh(req)
+    shape = _student_leave_shape(req)
+    shape["studentName"] = _display_name(req.requester_user_id)
+    return shape
 
 
 def list_section_leave_for_teacher(
